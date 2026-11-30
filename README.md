@@ -71,6 +71,130 @@ sudo apt install \
 
 Also install Node.js LTS with npm and Rust stable with Cargo. See [Node.js](https://nodejs.org/) and [Rustup](https://rustup.rs/) for installation options.
 
+### NixOS
+
+This project does not currently provide a Nix flake or a packaged NixOS module. The steps below describe a local source build using a development shell such as `Tauri.nix`, and optionally a separate system module that launches the built binary. Adjust example paths and flake input names to match your own configuration.
+
+A development shell can provide the compiler, Node.js/npm, Tauri CLI, and native libraries. For example, save this as `Tauri.nix`:
+
+```nix
+{ pkgs ? import <nixpkgs> { } }:
+
+pkgs.mkShell {
+  nativeBuildInputs = with pkgs; [
+    pkg-config
+    cargo
+    rustc
+    rustup
+    nodejs
+    cargo-tauri
+    wrapGAppsHook4
+  ];
+
+  buildInputs = with pkgs; [
+    webkitgtk_4_1
+    librsvg
+    openssl
+    gtk3
+    glib
+    libsoup_3
+    xz
+    cairo
+    pango
+    gdk-pixbuf
+    atk
+    harfbuzz
+    libayatana-appindicator
+  ];
+
+  shellHook = ''
+    export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.xz ]}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+  '';
+}
+```
+
+Enter the shell from the repository root (the directory containing `package.json`), install the locked JavaScript dependencies, and build the native executable:
+
+```sh
+cd ~/Projects/WS-Control-Center
+nix-shell /etc/nixos/modules/Tauri.nix
+npm ci
+npm run tauri build -- --no-bundle
+```
+
+The executable is written to `src-tauri/target/release/ws-control-center`. You can launch it from that directory or by its full path. Keep the shell open when launching if the runtime environment needs the library and GSettings variables exported by `shellHook`.
+
+#### Optional NixOS desktop-menu launcher
+
+A separate NixOS module can add a wrapper script, icon, and desktop entry. The wrapper must point to the actual release binary on your machine, and the icon/flake input must exist in your configuration. For example, a module could be imported from `/etc/nixos/configuration.nix` and define a launcher like this:
+
+```nix
+{ pkgs, inputs, ... }:
+
+let
+  tauriLibs = with pkgs; [
+    webkitgtk_4_1
+    librsvg
+    openssl
+    gtk3
+    glib
+    libsoup_3
+    xz
+    cairo
+    pango
+    gdk-pixbuf
+    atk
+    harfbuzz
+    libayatana-appindicator
+  ];
+
+  ws-control-center-launcher = pkgs.writeShellScriptBin "ws-control-center" ''
+    export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath tauriLibs}:''${LD_LIBRARY_PATH:-}"
+    export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:''${XDG_DATA_DIRS:-}"
+
+    BIN="$HOME/Projects/WS-Control-Center/src-tauri/target/release/ws-control-center"
+    if [[ ! -x "$BIN" ]]; then
+      echo "Release binary not found at $BIN" >&2
+      echo "Build it first from the repository root with: nix-shell /etc/nixos/modules/Tauri.nix --run 'npm run tauri build -- --no-bundle'" >&2
+      exit 1
+    fi
+
+    exec "$BIN" "$@"
+  '';
+
+  ws-control-center-icons = pkgs.runCommand "ws-control-center-icons" { } ''
+    install -Dm644 "${inputs.ws-control-center}/src/assets/ws-logo.png" \
+      "$out/share/icons/hicolor/256x256/apps/ws-control-center.png"
+  '';
+
+  ws-desktop-item = pkgs.makeDesktopItem {
+    name = "ws-control-center";
+    desktopName = "WS Control Center";
+    comment = "Local workstation control center";
+    exec = "ws-control-center";
+    icon = "ws-control-center";
+    categories = [ "Utility" "System" ];
+    terminal = false;
+  };
+in
+{
+  environment.systemPackages = [
+    ws-control-center-launcher
+    ws-control-center-icons
+    ws-desktop-item
+  ];
+}
+```
+
+Change `$HOME/Projects/WS-Control-Center` to the checkout location used on your machine. The `inputs.ws-control-center` flake input must point to this repository; otherwise, replace the icon source with a local path or remove the icon derivation. Import the module in your NixOS configuration, then rebuild and switch to the new system configuration:
+
+```sh
+sudo nixos-rebuild switch
+```
+
+After switching, start **WS Control Center** from the desktop menu or run `ws-control-center` in a terminal. The NixOS module above only wraps and exposes a locally built binary; it does not fetch, compile, or update the project by itself. Rebuild the binary after pulling source changes.
+
 ## Install and run from source
 
 Clone the repository, install the locked JavaScript dependencies, and start the Tauri desktop app:
@@ -132,18 +256,26 @@ npm run tauri build -- --no-bundle
 
 ### Tauri reports missing WebKitGTK, `pkg-config`, or linker libraries
 
-Install the system dependencies for your distribution from the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux), then retry the build. On Arch, make sure `webkit2gtk-4.1` and `base-devel` are installed. If you have just installed Rustup, open a new terminal or reload your shell configuration.
+Install the system dependencies for your distribution from the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux), then retry the build. On Arch, make sure `webkit2gtk-4.1` and `base-devel` are installed. On NixOS, run the build from the `Tauri.nix` development shell so `pkg-config` and the WebKitGTK/GTK libraries are available in the environment. If the shell itself reports an undefined package attribute, check package names against the nixpkgs revision used by your system; names can change between nixpkgs versions.
 
-### `npm ci` or the frontend build fails
+### `npm: command not found` or `npm ci` fails
 
-Check that Node.js and npm are available:
+Check that Node.js and npm are available in the current shell:
 
 ```sh
 node --version
 npm --version
 ```
 
-Use the Node.js LTS release, run `npm ci` from the repository root, then retry `npm run build`. `npm ci` uses `package-lock.json` to install the project's pinned dependency tree.
+On NixOS, enter the development shell first and run npm from the repository root:
+
+```sh
+cd ~/Projects/WS-Control-Center
+nix-shell /etc/nixos/modules/Tauri.nix
+npm ci
+```
+
+If `npm` is still missing, verify that `nodejs` on your nixpkgs channel includes npm or add the npm package available on that channel to `nativeBuildInputs`. `npm ci` uses `package-lock.json` to install the project's pinned dependency tree. If installation fails, check network access and retry from the repository root.
 
 ### Rust or Cargo is missing
 
@@ -155,7 +287,15 @@ cargo --version
 rustup show
 ```
 
-If Rustup is installed but no default toolchain is configured, select stable with `rustup default stable`.
+If Rustup is installed but no default toolchain is configured, select stable with `rustup default stable`. For NixOS, run these checks inside the development shell. Open a new shell after changing the shell configuration.
+
+### The NixOS launcher says the release binary is missing
+
+The system module does not build the app. Build it from the checkout using `npm run tauri build -- --no-bundle`, then verify that `src-tauri/target/release/ws-control-center` exists and is executable. Update the wrapper's `BIN` path if your checkout is not in the location configured in the module.
+
+### The app fails to start with a missing shared library or GTK schema warning
+
+Run the app from the Nix development shell to see whether it is missing runtime environment variables. If launching from a desktop menu, ensure the wrapper exports the required `LD_LIBRARY_PATH` and GSettings schema paths. Confirm that the library list and package attribute names in your module match your nixpkgs revision. Avoid copying library paths from another machine without checking that the corresponding Nix store paths exist.
 
 ### Native features are unavailable in a browser
 
