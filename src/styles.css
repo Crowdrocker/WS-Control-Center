@@ -366,7 +366,7 @@ button { color: inherit; }
 .obs-workspace { display: grid; gap: 12px; }
 .obs-connect-panel, .obs-status-panel { overflow: hidden; padding: 16px 17px; border: 1px solid var(--line); border-radius: 6px; background: rgba(15, 21, 28, .9); }
 .obs-connect-panel { padding: 17px 19px; }
-.obs-connect-form { display: grid; grid-template-columns: minmax(110px, .55fr) minmax(190px, 1fr) auto; align-items: end; gap: 10px; margin-top: 15px; }
+.obs-connect-form { display: grid; grid-template-columns: minmax(130px, 1fr) 105px minmax(170px, 1.3fr) auto; align-items: end; gap: 10px; margin-top: 15px; }
 .obs-connect-form label { display: grid; min-width: 0; gap: 6px; color: #85949c; font: 8px var(--mono); letter-spacing: .06em; }
 .obs-connect-form label small { color: #697983; font-size: 7px; }
 .obs-connect-form input { width: 100%; min-width: 0; height: 35px; padding: 0 10px; border: 1px solid rgba(167,193,212,.13); border-radius: 4px; outline: 0; background: rgba(6,10,14,.55); color: #e3eaed; font: 10px var(--mono); }

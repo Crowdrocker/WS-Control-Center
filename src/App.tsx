@@ -968,146 +968,262 @@ type ObsScene = {
 };
 
 type ObsStatus = {
+  host: string;
   port: number;
   obsVersion: string;
   websocketVersion: string;
   currentScene: string;
   scenes: ObsScene[];
+  streaming: boolean;
+  recording: boolean;
   authenticated: boolean;
 };
 
 function ObsMonitor() {
+  const [host, setHost] = useState("127.0.0.1");
   const [port, setPort] = useState("4455");
   const [password, setPassword] = useState("");
   const [report, setReport] = useState<ObsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const desktopAvailable = isControlCenterDesktop();
+
+  const parsePort = () => {
+    const portNumber = Number(port);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      setError("Enter a valid OBS WebSocket port between 1 and 65535.");
+      return null;
+    }
+    return portNumber;
+  };
 
   const connect = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const portNumber = Number(port);
-    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65_535) {
-      setError("Enter a port between 1 and 65535.");
-      return;
-    }
+    const portNumber = parsePort();
+    if (!portNumber) return;
 
     setConnecting(true);
     setError(null);
-    setReport(null);
     try {
       setReport(await invoke<ObsStatus>("read_obs_status", {
-        port: portNumber,
-        password: password || null,
+        host: host.trim() || "127.0.0.1",
+                                        port: portNumber,
+                                        password: password || null,
       }));
-      setPassword("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(String(reason));
     } finally {
       setConnecting(false);
     }
   };
 
+  const switchScene = async (sceneName: string) => {
+    const portNumber = parsePort();
+    if (!portNumber || busyAction) return;
+    setBusyAction(`scene:${sceneName}`);
+    setError(null);
+    try {
+      setReport(await invoke<ObsStatus>("set_obs_scene", {
+        host: host.trim() || "127.0.0.1",
+                                        port: portNumber,
+                                        password: password || null,
+                                        sceneName,
+      }));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const toggleStream = async () => {
+    const portNumber = parsePort();
+    if (!portNumber || busyAction) return;
+    setBusyAction("stream");
+    setError(null);
+    try {
+      setReport(await invoke<ObsStatus>("toggle_obs_stream", {
+        host: host.trim() || "127.0.0.1",
+                                        port: portNumber,
+                                        password: password || null,
+      }));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const toggleRecord = async () => {
+    const portNumber = parsePort();
+    if (!portNumber || busyAction) return;
+    setBusyAction("record");
+    setError(null);
+    try {
+      setReport(await invoke<ObsStatus>("toggle_obs_record", {
+        host: host.trim() || "127.0.0.1",
+                                        port: portNumber,
+                                        password: password || null,
+      }));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
-    <section className="obs-workspace" aria-label="OBS Studio status">
-      <div className="obs-connect-panel">
-        <div className="launcher-panel-heading">
-          <div>
-            <div className="section-overline">OBS WEBSOCKET / READ-ONLY</div>
-            <h2>Connect to OBS Studio</h2>
-            <p>Reads the OBS version and current scene list from the local WebSocket server. Default port: 4455.</p>
-          </div>
-          <div className="launcher-add-icon"><MonitorPlay size={18} /></div>
-        </div>
+    <section className="obs-workspace" aria-label="OBS Studio status and controls">
+    <div className="obs-connect-panel">
+    <div className="launcher-panel-heading">
+    <div>
+    <div className="section-overline">OBS WEBSOCKET / STREAM DECK</div>
+    <h2>Connect to OBS Studio</h2>
+    <p>Connect to local OBS (127.0.0.1) or a LAN streaming PC (e.g. 192.168.1.18) on port 4455.</p>
+    </div>
+    <div className="launcher-add-icon"><MonitorPlay size={18} /></div>
+    </div>
 
-        <form className="obs-connect-form" onSubmit={connect}>
-          <label>
-            <span>LOCAL PORT</span>
-            <input
-              type="number"
-              min="1"
-              max="65535"
-              value={port}
-              onChange={(event) => {
-                setPort(event.target.value);
-                setReport(null);
-                setError(null);
-              }}
-              required
-              disabled={!desktopAvailable || connecting}
-            />
-          </label>
-          <label>
-            <span>WEBSOCKET PASSWORD <small>OPTIONAL</small></span>
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setReport(null);
-                setError(null);
-              }}
-              autoComplete="off"
-              placeholder="Only if enabled in OBS"
-              disabled={!desktopAvailable || connecting}
-            />
-          </label>
-          <button className="obs-connect-button" type="submit" disabled={!desktopAvailable || connecting}>
-            {connecting ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
-            {connecting ? "CONNECTING..." : report ? "REFRESH STATUS" : "CONNECT"}
-          </button>
-        </form>
+    <form className="obs-connect-form" onSubmit={connect}>
+    <label>
+    <span>HOST IP</span>
+    <input
+    type="text"
+    value={host}
+    onChange={(event) => {
+      setHost(event.target.value);
+      setError(null);
+    }}
+    placeholder="127.0.0.1"
+    disabled={!desktopAvailable || connecting}
+    />
+    </label>
+    <label>
+    <span>PORT</span>
+    <input
+    type="number"
+    min="1"
+    max="65535"
+    value={port}
+    onChange={(event) => {
+      setPort(event.target.value);
+      setError(null);
+    }}
+    disabled={!desktopAvailable || connecting}
+    />
+    </label>
+    <label>
+    <span>WEBSOCKET PASSWORD</span>
+    <input
+    type="password"
+    value={password}
+    onChange={(event) => {
+      setPassword(event.target.value);
+      setError(null);
+    }}
+    autoComplete="off"
+    placeholder="Only if enabled in OBS"
+    disabled={!desktopAvailable || connecting}
+    />
+    </label>
+    <button className="obs-connect-button" type="submit" disabled={!desktopAvailable || connecting}>
+    {connecting ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+    {connecting ? "CONNECTING..." : report ? "REFRESH STATUS" : "CONNECT"}
+    </button>
+    </form>
 
-        <p className="obs-safety-note"><ShieldCheck size={13} /> Connects only to 127.0.0.1. The password is not saved; only read-only OBS requests are sent.</p>
-        {!desktopAvailable && (
-          <div className="steam-notice">
-            <AlertTriangle size={15} />
-            <span>OBS status is available in the Tauri desktop app. Start it with <code>npm run tauri dev</code>.</span>
-          </div>
-        )}
-        {error && <div className="steam-error" role="alert"><AlertTriangle size={15} />{error}</div>}
+    <p className="obs-safety-note"><ShieldCheck size={13} /> Connects only to loopback or private LAN IPs. Password stays in session memory only.</p>
+    {!desktopAvailable && (
+      <div className="steam-notice">
+      <AlertTriangle size={15} />
+      <span>OBS controls are available in the Tauri desktop app. Start it with <code>npm run tauri dev</code>.</span>
+      </div>
+    )}
+    {error && <div className="steam-error" role="alert"><AlertTriangle size={15} />{error}</div>}
+    </div>
+
+    <div className="obs-status-panel" aria-live="polite">
+    <div className="launcher-list-heading">
+    <div>
+    <div className="section-overline">LIVE STREAM &amp; SCENE CONTROLS</div>
+    <h2>OBS status</h2>
+    </div>
+    <span className="launcher-count">{report ? `${report.host}:${report.port}` : "NOT CONNECTED"}</span>
+    </div>
+    {!report ? (
+      <div className="launcher-empty"><MonitorPlay size={18} /> Connect to load OBS scenes and stream/record controls.</div>
+    ) : (
+      <>
+      <div className="obs-version-grid">
+      <div><span>OBS VERSION</span><strong>{report.obsVersion}</strong></div>
+      <div><span>WEBSOCKET</span><strong>{report.websocketVersion}</strong></div>
+      <div><span>AUTHENTICATION</span><strong>{report.authenticated ? "PASSWORD VERIFIED" : "NOT REQUIRED"}</strong></div>
       </div>
 
-      <div className="obs-status-panel" aria-live="polite">
-        <div className="launcher-list-heading">
-          <div>
-            <div className="section-overline">LIVE QUERY / NO SUBSCRIPTIONS</div>
-            <h2>OBS status</h2>
-          </div>
-          <span className="launcher-count">{report ? `PORT ${report.port}` : "NOT CONNECTED"}</span>
-        </div>
-        {!report ? (
-          <div className="launcher-empty"><MonitorPlay size={18} /> Connect to load the OBS version and scene list.</div>
-        ) : (
-          <>
-            <div className="obs-version-grid">
-              <div><span>OBS VERSION</span><strong>{report.obsVersion}</strong></div>
-              <div><span>WEBSOCKET</span><strong>{report.websocketVersion}</strong></div>
-              <div><span>AUTHENTICATION</span><strong>{report.authenticated ? "PASSWORD VERIFIED" : "NOT REQUIRED"}</strong></div>
-            </div>
-            <div className="obs-scene-heading">
-              <div>
-                <div className="section-overline">PROGRAM SCENE</div>
-                <h3>{report.currentScene}</h3>
-              </div>
-              <span className="launcher-count">{String(report.scenes.length).padStart(2, "0")} SCENES</span>
-            </div>
-            {report.scenes.length === 0 ? (
-              <div className="launcher-empty"><AlertTriangle size={17} /> OBS reported no scenes.</div>
-            ) : (
-              <div className="obs-scene-list">
-                {report.scenes.map((scene) => (
-                  <div className={`obs-scene-item ${scene.sceneName === report.currentScene ? "active" : ""}`} key={`${scene.sceneIndex}-${scene.sceneName}`}>
-                    <span>{String(scene.sceneIndex + 1).padStart(2, "0")}</span>
-                    <strong>{scene.sceneName}</strong>
-                    {scene.sceneName === report.currentScene && <small>ON AIR</small>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+      <div className="obs-scene-heading">
+      <div>
+      <div className="section-overline">OUTPUT CONTROLS</div>
+      <h3>{report.streaming ? "STREAMING LIVE" : "STREAM OFFLINE"} · {report.recording ? "RECORDING" : "REC IDLE"}</h3>
       </div>
+      <div style={{ display: "flex", gap: "0.5rem" }}>
+      <button
+      type="button"
+      className="obs-connect-button"
+      onClick={toggleStream}
+      disabled={!!busyAction}
+      style={report.streaming ? { borderColor: "#ef4444", color: "#fca5a5" } : undefined}
+      >
+      {busyAction === "stream" ? <LoaderCircle size={14} className="spin" /> : <MonitorPlay size={14} />}
+      {report.streaming ? "STOP STREAM" : "START STREAM"}
+      </button>
+      <button
+      type="button"
+      className="obs-connect-button"
+      onClick={toggleRecord}
+      disabled={!!busyAction}
+      style={report.recording ? { borderColor: "#f59e0b", color: "#fcd34d" } : undefined}
+      >
+      {busyAction === "record" ? <LoaderCircle size={14} className="spin" /> : <MonitorPlay size={14} />}
+      {report.recording ? "STOP RECORD" : "START RECORD"}
+      </button>
+      </div>
+      </div>
+
+      <div className="obs-scene-heading">
+      <div>
+      <div className="section-overline">PROGRAM SCENE (CLICK TO SWITCH)</div>
+      <h3>{report.currentScene}</h3>
+      </div>
+      <span className="launcher-count">{String(report.scenes.length).padStart(2, "0")} SCENES</span>
+      </div>
+      {report.scenes.length === 0 ? (
+        <div className="launcher-empty"><AlertTriangle size={17} /> OBS reported no scenes.</div>
+      ) : (
+        <div className="obs-scene-list">
+        {report.scenes.map((scene) => {
+          const isCurrent = scene.sceneName === report.currentScene;
+          const isSwitching = busyAction === `scene:${scene.sceneName}`;
+          return (
+            <button
+            type="button"
+            className={`obs-scene-item ${isCurrent ? "active" : ""}`}
+            key={`${scene.sceneIndex}-${scene.sceneName}`}
+            onClick={() => switchScene(scene.sceneName)}
+            disabled={!!busyAction}
+            style={{ width: "100%", textAlign: "left", cursor: busyAction ? "wait" : "pointer" }}
+            >
+            <span>{String(scene.sceneIndex + 1).padStart(2, "0")}</span>
+            <strong>{scene.sceneName}</strong>
+            {isSwitching ? <small>SWITCHING...</small> : isCurrent ? <small>ON AIR</small> : <small>SWITCH</small>}
+            </button>
+          );
+        })}
+        </div>
+      )}
+      </>
+    )}
+    </div>
     </section>
   );
 }

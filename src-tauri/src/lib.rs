@@ -40,10 +40,56 @@ async fn chat_with_ollama(
 }
 
 #[tauri::command]
-async fn read_obs_status(port: u16, password: Option<String>) -> Result<obs::ObsStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || obs::read_status(port, password.as_deref()))
-        .await
-        .map_err(|error| format!("OBS status task failed: {error}"))?
+async fn read_obs_status(
+    host: Option<String>,
+    port: u16,
+    password: Option<String>,
+) -> Result<obs::ObsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        obs::read_status(host.as_deref(), port, password.as_deref())
+    })
+    .await
+    .map_err(|error| format!("OBS status task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn set_obs_scene(
+    host: Option<String>,
+    port: u16,
+    password: Option<String>,
+    scene_name: String,
+) -> Result<obs::ObsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        obs::set_program_scene(host.as_deref(), port, password.as_deref(), &scene_name)
+    })
+    .await
+    .map_err(|error| format!("OBS set scene task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn toggle_obs_stream(
+    host: Option<String>,
+    port: u16,
+    password: Option<String>,
+) -> Result<obs::ObsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        obs::toggle_stream(host.as_deref(), port, password.as_deref())
+    })
+    .await
+    .map_err(|error| format!("OBS toggle stream task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn toggle_obs_record(
+    host: Option<String>,
+    port: u16,
+    password: Option<String>,
+) -> Result<obs::ObsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        obs::toggle_record(host.as_deref(), port, password.as_deref())
+    })
+    .await
+    .map_err(|error| format!("OBS toggle record task failed: {error}"))?
 }
 
 #[tauri::command]
