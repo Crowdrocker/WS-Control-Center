@@ -5,6 +5,7 @@ mod obs;
 mod ollama;
 mod steam;
 mod system;
+mod audio_jarvis;
 
 #[tauri::command]
 fn scan_steam_library() -> Result<steam::SteamScanResult, String> {
@@ -179,6 +180,9 @@ pub fn run() {
             list_ollama_models,
             chat_with_ollama,
             read_obs_status,
+            set_obs_scene,
+            toggle_obs_stream,
+            toggle_obs_record,
             get_dotfile_settings,
             save_dotfile_repository,
             add_dotfile_to_backup,
@@ -188,8 +192,56 @@ pub fn run() {
             list_launcher_apps,
             add_launcher_app,
             remove_launcher_app,
-            launch_launcher_app
+            launch_launcher_app,
+            read_audio_jarvis_status,
+            set_audio_profile,
+            reset_pipewire_audio,
+            toggle_mic_mute,
+            control_jarvis_service,
+            trigger_jarvis_once
         ])
         .run(tauri::generate_context!())
         .expect("error while running WS Control Center");
+}
+
+#[tauri::command]
+async fn read_audio_jarvis_status() -> Result<audio_jarvis::AudioJarvisStatus, String> {
+    tauri::async_runtime::spawn_blocking(audio_jarvis::read_status)
+    .await
+    .map_err(|e| format!("Audio/Jarvis status task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_audio_profile(profile: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || audio_jarvis::set_audio_profile(&profile))
+    .await
+    .map_err(|e| format!("Audio profile task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn reset_pipewire_audio() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(audio_jarvis::reset_pipewire_audio)
+    .await
+    .map_err(|e| format!("PipeWire reset task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn toggle_mic_mute() -> Result<audio_jarvis::AudioJarvisStatus, String> {
+    tauri::async_runtime::spawn_blocking(audio_jarvis::toggle_mic_mute)
+    .await
+    .map_err(|e| format!("Mic mute task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn control_jarvis_service(action: String) -> Result<audio_jarvis::AudioJarvisStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || audio_jarvis::control_jarvis_service(&action))
+    .await
+    .map_err(|e| format!("Jarvis service control task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn trigger_jarvis_once() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(audio_jarvis::trigger_jarvis_once)
+    .await
+    .map_err(|e| format!("Jarvis trigger task failed: {e}"))?
 }

@@ -15,7 +15,10 @@ import {
   Github,
   LayoutDashboard,
   LoaderCircle,
+  Mic,
+  MicOff,
   MonitorPlay,
+  Sliders,
   PackageOpen,
   Play,
   Plus,
@@ -42,7 +45,7 @@ type ModuleId =
   | "voice-control"
   | "dotfile-sync"
   | "system-tools"
-  | "obs";
+  | "obs" | "audio-jarvis";
 
 type ModuleInfo = {
   id: Exclude<ModuleId, "overview">;
@@ -106,9 +109,17 @@ const modules: ModuleInfo[] = [
     id: "obs",
     name: "OBS Studio",
     eyebrow: "STREAM / RECORD",
-    description: "Read OBS status and scene list over a local WebSocket.",
+    description: "Switch scenes and toggle streaming or recording over local WebSocket.",
     icon: MonitorPlay,
     accent: "cyan",
+  },
+{
+  id: "audio-jarvis",
+  name: "Audio & J.A.R.V.I.S.",
+  eyebrow: "PIPEWIRE / VOICE DAEMON",
+  description: "Switch gaming/music audio routing, mute mic, and control jarvis-voice.",
+  icon: Sliders,
+  accent: "orange",
   },
 ];
 
@@ -121,6 +132,7 @@ const navItems: { id: ModuleId; label: string; icon: typeof LayoutDashboard }[] 
   { id: "dotfile-sync", label: "Dotfile sync", icon: Github },
   { id: "system-tools", label: "System tools", icon: Settings2 },
   { id: "obs", label: "OBS Studio", icon: MonitorPlay },
+  { id: "audio-jarvis", label: "Audio & J.A.R.V.I.S.", icon: Sliders },
 ];
 
 function isControlCenterDesktop() {
@@ -375,9 +387,9 @@ function ModuleCard({
     <button className={`module-card accent-${module.accent}`} onClick={onClick}>
       <div className="module-card-top">
         <span className="module-index">0{index}</span>
-        <span className={`module-status ${module.id === "game-library" || module.id === "app-launcher" || module.id === "mod-organizer" || module.id === "voice-control" || module.id === "dotfile-sync" || module.id === "system-tools" || module.id === "obs" ? "module-status-ready" : ""}`}>
+        <span className={`module-status ${module.id === "game-library" || module.id === "app-launcher" || module.id === "mod-organizer" || module.id === "voice-control" || module.id === "dotfile-sync" || module.id === "system-tools" || module.id === "obs" || module.id === "audio-jarvis" ? "module-status-ready" : ""}`}>
           <span />
-          {module.id === "game-library" ? "CONFIRM" : module.id === "app-launcher" ? "LOCAL" : module.id === "mod-organizer" ? "CHECKS" : module.id === "voice-control" ? "LOCAL" : module.id === "dotfile-sync" ? "BACKUP" : module.id === "system-tools" || module.id === "obs" ? "READ ONLY" : "PLANNED"}
+          {module.id === "game-library" ? "CONFIRM" : module.id === "app-launcher" ? "LOCAL" : module.id === "mod-organizer" ? "CHECKS" : module.id === "voice-control" ? "LOCAL" : module.id === "dotfile-sync" ? "BACKUP" : module.id === "system-tools" || module.id === "obs" ? "STREAM DECK" : module.id === "audio-jarvis" ? "LIVE CONTROL" : module.id === "system-tools" ? "READ ONLY" : "PLANNED"}
         </span>
       </div>
       <div className="module-icon"><Icon size={19} strokeWidth={1.7} /></div>
@@ -404,7 +416,7 @@ function ModuleView({ module, onBack }: { module: ModuleInfo; onBack: () => void
         </div>
         <span className={`planned-badge ${module.id === "game-library" || module.id === "app-launcher" || module.id === "mod-organizer" || module.id === "voice-control" || module.id === "dotfile-sync" || module.id === "system-tools" || module.id === "obs" ? "readonly-badge" : ""}`}>
           <span />
-          {module.id === "game-library" ? "USER CONFIRM" : module.id === "app-launcher" ? "LOCAL CONFIG" : module.id === "mod-organizer" ? "READ-ONLY CHECKS" : module.id === "voice-control" ? "LOCAL OLLAMA" : module.id === "dotfile-sync" ? "CONFIRM BEFORE BACKUP" : module.id === "system-tools" || module.id === "obs" ? "LOCAL / READ ONLY" : "PLANNED"}
+          {module.id === "game-library" ? "USER CONFIRM" : module.id === "app-launcher" ? "LOCAL CONFIG" : module.id === "mod-organizer" ? "READ-ONLY CHECKS" : module.id === "voice-control" ? "LOCAL OLLAMA" : module.id === "dotfile-sync" ? "CONFIRM BEFORE BACKUP" : module.id === "system-tools" || module.id === "obs" ? "LOCAL WEBSOCKET" : module.id === "audio-jarvis" ? "PIPEWIRE / SYSTEMD" : module.id === "system-tools" ? "LOCAL / READ ONLY" : "PLANNED"}
         </span>
       </div>
       {module.id === "mod-organizer" ? (
@@ -421,6 +433,8 @@ function ModuleView({ module, onBack }: { module: ModuleInfo; onBack: () => void
         <SystemMonitor />
       ) : module.id === "obs" ? (
         <ObsMonitor />
+      ) : module.id === "audio-jarvis" ? (
+        <AudioJarvisDeck />
       ) : (
         <>
           <div className="module-placeholder">
@@ -1896,6 +1910,216 @@ function AppLauncher() {
           </section>
         </div>
       )}
+    </section>
+  );
+}
+
+type AudioJarvisStatus = {
+  jarvisActive: boolean;
+  jarvisState: string;
+  ollamaActive: boolean;
+  ollamaState: string;
+  routingScriptExists: boolean;
+  defaultSink: string;
+  defaultSource: string;
+  micMuted: boolean;
+  outputVolume: string;
+};
+
+function AudioJarvisDeck() {
+  const [status, setStatus] = useState<AudioJarvisStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const desktopAvailable = isControlCenterDesktop();
+
+  const refresh = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setStatus(await invoke<AudioJarvisStatus>("read_audio_jarvis_status"));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!desktopAvailable) {
+      setLoading(false);
+      return;
+    }
+    refresh();
+  }, [desktopAvailable]);
+
+  const applyProfile = async (profile: "gaming" | "music") => {
+    if (busy) return;
+    setBusy(`profile:${profile}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const msg = await invoke<string>("set_audio_profile", { profile });
+      setNotice(msg);
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const resetAudio = async () => {
+    if (busy) return;
+    setBusy("reset-audio");
+    setError(null);
+    setNotice(null);
+    try {
+      const msg = await invoke<string>("reset_pipewire_audio");
+      setNotice(msg);
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleToggleMic = async () => {
+    if (busy) return;
+    setBusy("mic");
+    setError(null);
+    try {
+      setStatus(await invoke<AudioJarvisStatus>("toggle_mic_mute"));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const controlJarvis = async (action: "start" | "stop" | "restart") => {
+    if (busy) return;
+    setBusy(`jarvis:${action}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await invoke<AudioJarvisStatus>("control_jarvis_service", { action });
+      setStatus(updated);
+      setNotice(`jarvis-voice.service is now ${updated.jarvisState}.`);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const listenOnce = async () => {
+    if (busy) return;
+    setBusy("listen-once");
+    setError(null);
+    setNotice(null);
+    try {
+      const msg = await invoke<string>("trigger_jarvis_once");
+      setNotice(msg);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="system-workspace" aria-label="Audio routing and J.A.R.V.I.S. controls">
+      <div className="system-status-panel">
+        <div className="launcher-panel-heading">
+          <div>
+            <div className="section-overline">PIPEWIRE ROUTING &amp; HYPERX MIC</div>
+            <h2>Single-PC Audio Deck</h2>
+            <p>Switch WehttamSnaps PipeWire routing profiles, toggle microphone mute, or reset PipeWire/WirePlumber.</p>
+          </div>
+          <button className="system-refresh-button" type="button" onClick={refresh} disabled={!desktopAvailable || loading || !!busy}>
+            {loading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+            {loading ? "CHECKING..." : "REFRESH"}
+          </button>
+        </div>
+
+        {!desktopAvailable && (
+          <div className="steam-notice">
+            <AlertTriangle size={15} />
+            <span>Audio &amp; J.A.R.V.I.S. controls are available in the Tauri desktop app.</span>
+          </div>
+        )}
+        {error && <div className="steam-error" role="alert"><AlertTriangle size={15} />{error}</div>}
+        {notice && <div className="launcher-notice" role="status"><CheckCircle2 size={15} />{notice}</div>}
+
+        {status && (
+          <>
+            <div className="system-stat-grid" aria-live="polite">
+              <div><span>DEFAULT OUTPUT</span><strong>{status.defaultSink} ({status.outputVolume})</strong></div>
+              <div><span>DEFAULT MIC</span><strong>{status.defaultSource}</strong></div>
+              <div><span>MIC STATUS</span><strong>{status.micMuted ? "MUTED" : "LIVE / UNMUTED"}</strong></div>
+              <div><span>ROUTING SCRIPT</span><strong>{status.routingScriptExists ? "READY" : "NOT FOUND"}</strong></div>
+            </div>
+
+            <div className="obs-scene-heading">
+              <div>
+                <div className="section-overline">ROUTING PROFILES &amp; QUICK ACTIONS</div>
+                <h3>PipeWire Controls</h3>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                <button type="button" className="obs-connect-button" onClick={() => applyProfile("gaming")} disabled={!!busy || !status.routingScriptExists}>
+                  {busy === "profile:gaming" ? <LoaderCircle size={14} className="spin" /> : <Gamepad2 size={14} />}
+                  GAMING PROFILE
+                </button>
+                <button type="button" className="obs-connect-button" onClick={() => applyProfile("music")} disabled={!!busy || !status.routingScriptExists}>
+                  {busy === "profile:music_only" ? <LoaderCircle size={14} className="spin" /> : <Volume2 size={14} />}
+                  CHILL / MUSIC
+                </button>
+                <button type="button" className="obs-connect-button" onClick={handleToggleMic} disabled={!!busy} style={status.micMuted ? { borderColor: "#ef4444", color: "#fca5a5" } : undefined}>
+                  {busy === "mic" ? <LoaderCircle size={14} className="spin" /> : status.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                  {status.micMuted ? "UNMUTE MIC" : "MUTE MIC"}
+                </button>
+                <button type="button" className="obs-connect-button" onClick={resetAudio} disabled={!!busy}>
+                  {busy === "reset-audio" ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+                  RESET PIPEWIRE
+                </button>
+              </div>
+            </div>
+
+            <div className="obs-scene-heading">
+              <div>
+                <div className="section-overline">DAEMON STATUS · JARVIS ({status.jarvisState.toUpperCase()}) · OLLAMA ({status.ollamaState.toUpperCase()})</div>
+                <h3>J.A.R.V.I.S. Voice Assistant</h3>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                <button type="button" className="obs-connect-button" onClick={listenOnce} disabled={!!busy}>
+                  {busy === "listen-once" ? <LoaderCircle size={14} className="spin" /> : <AudioLines size={14} />}
+                  LISTEN ONCE
+                </button>
+                {status.jarvisActive ? (
+                  <>
+                    <button type="button" className="obs-connect-button" onClick={() => controlJarvis("restart")} disabled={!!busy}>
+                      {busy === "jarvis:restart" ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+                      RESTART
+                    </button>
+                    <button type="button" className="obs-connect-button" onClick={() => controlJarvis("stop")} disabled={!!busy} style={{ borderColor: "#ef4444", color: "#fca5a5" }}>
+                      {busy === "jarvis:stop" ? <LoaderCircle size={14} className="spin" /> : <MicOff size={14} />}
+                      STOP DAEMON
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="obs-connect-button" onClick={() => controlJarvis("start")} disabled={!!busy}>
+                    {busy === "jarvis:start" ? <LoaderCircle size={14} className="spin" /> : <Mic size={14} />}
+                    START DAEMON
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }
