@@ -1242,6 +1242,30 @@ function ObsMonitor() {
   );
 }
 
+type GpuStatus = {
+  name: string;
+  busyPercent: number | null;
+  edgeTempC: number | null;
+  junctionTempC: number | null;
+  memTempC: number | null;
+  fanRpm: number | null;
+  sclkMhz: number | null;
+  mclkMhz: number | null;
+  powerWatts: number | null;
+  powerCapWatts: number | null;
+  vramUsedBytes: number | null;
+  vramTotalBytes: number | null;
+};
+
+type DriveStatus = {
+  mountPoint: string;
+  device: string;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usePercent: number;
+};
+
 type SystemStatus = {
   osName: string;
   kernel: string;
@@ -1251,6 +1275,8 @@ type SystemStatus = {
   memoryTotalBytes: number;
   memoryAvailableBytes: number;
   uptimeSeconds: number;
+  gpu: GpuStatus | null;
+  drives: DriveStatus[];
 };
 
 function formatSystemBytes(bytes: number) {
@@ -1275,38 +1301,70 @@ function SystemMonitor() {
   const [report, setReport] = useState<SystemStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [livePoll, setLivePoll] = useState(true);
   const desktopAvailable = isControlCenterDesktop();
 
-  const refresh = async () => {
-    setLoading(true);
-    setError(null);
-    setReport(null);
+  const refresh = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       setReport(await invoke<SystemStatus>("read_system_status"));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!desktopAvailable) return;
+    refresh();
+  }, [desktopAvailable]);
+
+  useEffect(() => {
+    if (!desktopAvailable || !livePoll) return;
+    const timer = window.setInterval(() => {
+      refresh(true);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [desktopAvailable, livePoll]);
 
   const memoryUsedPercent = report
     ? Math.round(((report.memoryTotalBytes - report.memoryAvailableBytes) / report.memoryTotalBytes) * 100)
     : 0;
+
+  const vramUsedPercent =
+    report?.gpu?.vramUsedBytes != null && report?.gpu?.vramTotalBytes
+      ? Math.round((report.gpu.vramUsedBytes / report.gpu.vramTotalBytes) * 100)
+      : 0;
 
   return (
     <section className="system-workspace" aria-label="Local Linux system status">
       <div className="system-status-panel">
         <div className="launcher-panel-heading">
           <div>
-            <div className="section-overline">LOCAL TELEMETRY / READ-ONLY</div>
+            <div className="section-overline">LOCAL TELEMETRY · RX 7600 · STORAGE</div>
             <h2>System overview</h2>
-            <p>Inspect basic Linux hardware and runtime status. This check does not run maintenance commands or change system settings.</p>
+            <p>Live hardware telemetry from Linux sysfs/hwmon and mounted /mnt/ storage drives.</p>
           </div>
-          <button className="system-refresh-button" type="button" onClick={refresh} disabled={!desktopAvailable || loading}>
-            {loading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
-            {loading ? "SCANNING..." : report ? "REFRESH STATUS" : "CHECK STATUS"}
-          </button>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button
+              className="system-refresh-button"
+              type="button"
+              onClick={() => setLivePoll((prev) => !prev)}
+              disabled={!desktopAvailable}
+              style={livePoll ? { borderColor: "#00ffd1", color: "#00ffd1" } : undefined}
+            >
+              <Activity size={14} />
+              {livePoll ? "LIVE 2S: ON" : "LIVE 2S: OFF"}
+            </button>
+            <button className="system-refresh-button" type="button" onClick={() => refresh(false)} disabled={!desktopAvailable || loading}>
+              {loading ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+              {loading ? "SCANNING..." : "REFRESH"}
+            </button>
+          </div>
         </div>
 
         {!desktopAvailable && (
@@ -1317,36 +1375,88 @@ function SystemMonitor() {
         )}
         {error && <div className="steam-error" role="alert"><AlertTriangle size={15} />{error}</div>}
         {!report && !error && (
-          <div className="launcher-empty"><Activity size={18} /> Run a local check to load system status.</div>
+          <div className="launcher-empty"><Activity size={18} /> Loading system telemetry...</div>
         )}
         {report && (
           <>
             <div className="system-stat-grid" aria-live="polite">
               <div><span>DISTRIBUTION</span><strong>{report.osName}</strong></div>
               <div><span>KERNEL</span><strong>{report.kernel}</strong></div>
-              <div><span>PROCESSOR</span><strong>{report.processor}</strong></div>
-              <div><span>ARCHITECTURE</span><strong>{report.architecture}</strong></div>
-              <div><span>LOGICAL CORES</span><strong>{report.logicalCores}</strong></div>
+              <div><span>PROCESSOR</span><strong>{report.processor} ({report.logicalCores}T)</strong></div>
               <div><span>UPTIME</span><strong>{formatUptime(report.uptimeSeconds)}</strong></div>
             </div>
             <div className="system-memory">
               <div className="system-memory-heading">
-                <div><span>MEMORY</span><strong>{formatSystemBytes(report.memoryTotalBytes)} total</strong></div>
-                <small>{memoryUsedPercent}% used</small>
+                <div><span>SYSTEM RAM</span><strong>{formatSystemBytes(report.memoryTotalBytes - report.memoryAvailableBytes)} / {formatSystemBytes(report.memoryTotalBytes)}</strong></div>
+                <small>{memoryUsedPercent}% used · {formatSystemBytes(report.memoryAvailableBytes)} free</small>
               </div>
               <div className="system-memory-track" role="meter" aria-label="Memory used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={memoryUsedPercent}>
                 <span style={{ width: `${memoryUsedPercent}%` }} />
               </div>
-              <p>{formatSystemBytes(report.memoryAvailableBytes)} available</p>
             </div>
-          </>
-        )}
-        <p className="system-safety-note"><ShieldCheck size={13} /> Read-only local data from Linux system files. No network access or package manager commands.</p>
-      </div>
-    </section>
-  );
-}
 
+            {report.gpu && (
+              <div style={{ marginTop: "1.5rem" }}>
+                <div className="obs-scene-heading">
+                  <div>
+                    <div className="section-overline">AMD RADEON TELEMETRY (HWMON / DRM)</div>
+                    <h3>{report.gpu.name}</h3>
+                  </div>
+                  <span className="launcher-count">
+                    {report.gpu.busyPercent !== null ? `${report.gpu.busyPercent}% LOAD` : "ONLINE"}
+                  </span>
+                </div>
+                <div className="system-stat-grid">
+                  <div><span>GPU EDGE / HOTSPOT</span><strong>{report.gpu.edgeTempC !== null ? `${report.gpu.edgeTempC.toFixed(0)}°C` : "--"} / {report.gpu.junctionTempC !== null ? `${report.gpu.junctionTempC.toFixed(0)}°C` : "--"}</strong></div>
+                  <div><span>VRAM TEMP</span><strong>{report.gpu.memTempC !== null ? `${report.gpu.memTempC.toFixed(0)}°C` : "--"}</strong></div>
+                  <div><span>CORE / MEM CLOCK</span><strong>{report.gpu.sclkMhz ?? "--"} MHz / {report.gpu.mclkMhz ?? "--"} MHz</strong></div>
+                  <div><span>FAN / POWER</span><strong>{report.gpu.fanRpm ?? "--"} RPM · {report.gpu.powerWatts !== null ? `${report.gpu.powerWatts.toFixed(0)}W` : "--"}{report.gpu.powerCapWatts !== null ? ` / ${report.gpu.powerCapWatts.toFixed(0)}W` : ""}</strong></div>
+                </div>
+                {report.gpu.vramUsedBytes !== null && report.gpu.vramTotalBytes !== null && (
+                  <div className="system-memory">
+                    <div className="system-memory-heading">
+                      <div><span>VRAM USAGE</span><strong>{formatSystemBytes(report.gpu.vramUsedBytes)} / {formatSystemBytes(report.gpu.vramTotalBytes)}</strong></div>
+                      <small>{vramUsedPercent}% used</small>
+                    </div>
+                    <div className="system-memory-track" role="meter" aria-label="VRAM used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={vramUsedPercent}>
+                      <span style={{ width: `${vramUsedPercent}%` }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {report.drives.length > 0 && (
+              <div style={{ marginTop: "1.5rem" }}>
+                <div className="obs-scene-heading">
+                  <div>
+                    <div className="section-overline">STORAGE &amp; /MNT/ DRIVES</div>
+                    <h3>Mounted Filesystems</h3>
+                  </div>
+                  <span className="launcher-count">{String(report.drives.length).padStart(2, "0")} VOLUMES</span>
+                </div>
+                <div style={{ display: "grid", gap: "0.75rem" }}>
+                  {report.drives.map((drive) => (
+                    <div className="system-memory" key={drive.mountPoint} style={{ marginTop: 0 }}>
+                      <div className="system-memory-heading">
+                        <div><span>{drive.mountPoint} ({drive.device})</span><strong>{formatSystemBytes(drive.usedBytes)} / {formatSystemBytes(drive.totalBytes)}</strong></div>
+                        <small style={drive.usePercent >= 85 ? { color: "#fca5a5" } : undefined}>{drive.usePercent}% used · {formatSystemBytes(drive.availableBytes)} free</small>
+                      </div>
+                      <div className="system-memory-track" role="meter" aria-label={`${drive.mountPoint} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={drive.usePercent}>
+<span style={{ width: `${drive.usePercent}%`, background: drive.usePercent >= 85 ? "#ef4444" : undefined }} />
+</div>
+</div>
+))}
+</div>
+</div>
+)}
+</>
+)}
+<p className="system-note">Read-only local telemetry from /proc, /sys/class/drm, and df.</p>
+</div>
+</section>
+);
+}
 type DotfileEntry = {
   relativePath: string;
   exists: boolean;
